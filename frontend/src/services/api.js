@@ -29,6 +29,13 @@ export const api = {
     method: 'POST',
     body: JSON.stringify(data),
   }),
+  updatePoll: (id, data) => request(`/poll/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  }),
+  deletePoll: (id) => request(`/poll/${id}`, {
+    method: 'DELETE',
+  }),
   vote: (pollId, optionId) => request(`/polls/${pollId}/vote`, {
     method: 'POST',
     body: JSON.stringify({ optionId }),
