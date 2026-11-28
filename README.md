@@ -7,6 +7,7 @@ A Spring Boot REST API for creating polls, collecting votes, and tracking result
 - Create users and polls with multiple options.
 - Register and authenticate users with BCrypt-hashed passwords and signed JWT access tokens.
 - Use the React frontend for login, registration, profiles, poll creation, voting, and results.
+- Allow poll creators to edit titles, questions, and options or delete their polls.
 - Start every new poll in the `OPEN` state.
 - Finish polls manually or automatically when `finishDate` is reached.
 - Allow one vote per user for each poll.
@@ -214,6 +215,30 @@ GET /poll/{pollId}
 
 The response includes the poll status, creator ID, dates, and options with their current vote counts.
 
+#### Edit a poll
+
+Only the creator can edit an open poll. Include the option IDs for options to keep; omit an ID to add an option, and omit an existing option from the list to remove it. Editing or removing an option deletes its existing votes; unchanged options keep their votes. Users whose votes were deleted may vote again.
+
+```http
+PUT /poll/{pollId}
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{
+  "title": "Team lunch",
+  "question": "Where should we go?",
+  "options": [
+    { "id": 2, "text": "Japanese" },
+    { "id": 3, "text": "Mexican" },
+    { "text": "Thai" }
+  ]
+}
+```
+
+At least two non-empty options are required. The option with ID `2` keeps its votes if its text is unchanged; changing its text resets its votes to zero.
+
 ### Votes and results
 
 #### Vote
@@ -351,11 +376,11 @@ docker compose --profile test up -d --wait mysql-test
 docker compose --profile test stop mysql-test
 ```
 
-On macOS or Linux, replace `.\mvnw.cmd` with `./mvnw`. The suite covers registration and login with JWT issuance, unauthorized and invalid-token requests, poll creation/listing/details, voting and duplicate-vote rules, JSON results and ranking, the SSE route, finishing/cancelling polls, and deletion. It also includes focused service tests.
+On macOS or Linux, replace `.\mvnw.cmd` with `./mvnw`. The suite covers registration and login with JWT issuance, unauthorized and invalid-token requests, poll creation/listing/details, creator-only editing and deletion, vote resets for changed options, voting and duplicate-vote rules, JSON results and ranking, the SSE route, and finishing/cancelling polls. It also includes focused service tests.
 
 ## 🔐 Security
 
-Spring Security is configured as a stateless API using JWT Bearer authentication. Registration and login are public; poll reads and results are also public. Poll creation, voting, finishing/cancelling, and deletion require a valid token. The API derives the acting user from the token and checks poll ownership for owner-only operations, rather than trusting a client-supplied `userId`.
+Spring Security is configured as a stateless API using JWT Bearer authentication. Registration and login are public; poll reads and results are also public. Poll creation and voting require a valid token. Only the creator can edit, finish/cancel, or delete a poll. The API derives the acting user from the token and checks poll ownership for owner-only operations, rather than trusting a client-supplied `userId`.
 
 Passwords are hashed with BCrypt. JWTs are signed with the `JWT_SECRET` environment variable and expire after one hour. Use a unique, randomly generated secret outside local development. The browser stores the access token in local storage, so this learning project should not be considered production-ready without a broader deployment and browser-storage security review.
 

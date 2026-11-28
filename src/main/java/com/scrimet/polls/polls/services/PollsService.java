@@ -4,13 +4,18 @@ import com.scrimet.polls.polloptions.infrastructure.models.PollOptions;
 import com.scrimet.polls.polloptions.services.PollOptionsService;
 import com.scrimet.polls.polls.dtos.CreatePollDTO;
 import com.scrimet.polls.polls.dtos.ListAllPollsDTO;
+import com.scrimet.polls.polls.dtos.PollOptionUpdateDTO;
 import com.scrimet.polls.polls.dtos.PollDTO;
+import com.scrimet.polls.polls.dtos.UpdatePollDTO;
 import com.scrimet.polls.polls.enums.Status;
 import com.scrimet.polls.polls.infrastructure.models.Poll;
 import com.scrimet.polls.polls.infrastructure.repositories.PollRepository;
 import com.scrimet.polls.users.infrastructure.models.Users;
 import com.scrimet.polls.users.infrastructure.repositories.UserRepository;
+import com.scrimet.polls.votes.events.PollVoteRecordedEvent;
+import com.scrimet.polls.votes.repositories.VoteRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -18,7 +23,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -26,6 +35,8 @@ public class PollsService {
     private final PollRepository pollRepository;
     private final UserRepository userRepository;
     private final PollOptionsService pollOptionsService;
+    private final VoteRepository voteRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional
     public Poll searchPollId(Long id) {
@@ -92,6 +103,62 @@ public class PollsService {
         poll.setOptions(options);
 
         return new PollDTO(pollRepository.save(poll));
+    }
+
+    @Transactional
+    public PollDTO updatePoll(Long id, Long userId, UpdatePollDTO updatePollDTO) {
+        Poll poll = searchPollId(id);
+        checkOwner(poll, userId, "edit it");
+        if (poll.getStatus() != Status.OPEN) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only open polls can be edited");
+        }
+
+        Map<Long, PollOptions> currentOptions = new HashMap<>();
+        for (PollOptions option : poll.getOptions()) {
+            currentOptions.put(option.getId(), option);
+        }
+
+        Set<Long> submittedOptionIds = new HashSet<>();
+        for (PollOptionUpdateDTO option : updatePollDTO.options()) {
+            if (option.id() != null
+                    && (!submittedOptionIds.add(option.id()) || !currentOptions.containsKey(option.id()))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid poll option");
+            }
+        }
+
+        poll.setTitle(updatePollDTO.title().trim());
+        poll.setQuestion(updatePollDTO.question().trim());
+
+        for (PollOptionUpdateDTO requestedOption : updatePollDTO.options()) {
+            String text = requestedOption.text().trim();
+            if (requestedOption.id() == null) {
+                PollOptions newOption = new PollOptions();
+                newOption.setText(text);
+                newOption.setPollQuantity(0L);
+                newOption.setPoll(poll);
+                poll.getOptions().add(newOption);
+                continue;
+            }
+
+            PollOptions option = currentOptions.get(requestedOption.id());
+            if (!option.getText().equals(text)) {
+                voteRepository.deleteByOption_Id(option.getId());
+                option.setText(text);
+                option.setPollQuantity(0L);
+            }
+        }
+
+        List<PollOptions> removedOptions = currentOptions.entrySet().stream()
+                .filter(entry -> !submittedOptionIds.contains(entry.getKey()))
+                .map(Map.Entry::getValue)
+                .toList();
+        for (PollOptions option : removedOptions) {
+            voteRepository.deleteByOption_Id(option.getId());
+        }
+        poll.getOptions().removeAll(removedOptions);
+
+        eventPublisher.publishEvent(new PollVoteRecordedEvent(id));
+        return new PollDTO(poll);
     }
 
     @Transactional
