@@ -14,13 +14,14 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -49,17 +50,18 @@ public class PollsController {
     @ResponseStatus(HttpStatus.CREATED)
     public PollDTO createPoll(
             @Valid @RequestBody CreatePollDTO createPollDTO,
-            @RequestParam Long userId
+            @AuthenticationPrincipal Jwt principal
     ) {
-        return pollsService.createPoll(createPollDTO, userId);
+        return pollsService.createPoll(createPollDTO, authenticatedUserId(principal));
     }
 
     @PostMapping("/polls/{pollId}/vote")
     public PollResultsDTO castVote(
             @PathVariable Long pollId,
-            @Valid @RequestBody VoteRequest request
+            @Valid @RequestBody VoteRequest request,
+            @AuthenticationPrincipal Jwt principal
     ) {
-        return voteService.castVote(pollId, request);
+        return voteService.castVote(pollId, authenticatedUserId(principal), request);
     }
 
     @GetMapping(value = "/polls/{pollId}/results", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -77,18 +79,22 @@ public class PollsController {
     }
 
     @PatchMapping("/polls/{pollId}/finish")
-    public PollDTO finishPoll(@PathVariable Long pollId, @RequestParam Long userId) {
-        return pollsService.finishPoll(pollId, userId);
+    public PollDTO finishPoll(@PathVariable Long pollId, @AuthenticationPrincipal Jwt principal) {
+        return pollsService.finishPoll(pollId, authenticatedUserId(principal));
     }
 
     @PatchMapping("/polls/{pollId}/cancel")
-    public PollDTO cancelPoll(@PathVariable Long pollId, @RequestParam Long userId) {
-        return pollsService.cancelPoll(pollId, userId);
+    public PollDTO cancelPoll(@PathVariable Long pollId, @AuthenticationPrincipal Jwt principal) {
+        return pollsService.cancelPoll(pollId, authenticatedUserId(principal));
     }
 
     @DeleteMapping("/poll/{pollId}")
-    public ResponseEntity<Void> removePoll(@PathVariable Long pollId, @RequestParam Long userId) {
-        pollsService.removePoll(pollId, userId);
+    public ResponseEntity<Void> removePoll(@PathVariable Long pollId, @AuthenticationPrincipal Jwt principal) {
+        pollsService.removePoll(pollId, authenticatedUserId(principal));
         return ResponseEntity.noContent().build();
+    }
+
+    private Long authenticatedUserId(Jwt principal) {
+        return Long.valueOf(principal.getSubject());
     }
 }

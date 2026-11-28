@@ -2,6 +2,7 @@ package com.scrimet.polls.users.services;
 
 
 import com.scrimet.polls.users.dtos.CreateUserDTO;
+import com.scrimet.polls.users.dtos.AuthResponseDTO;
 import com.scrimet.polls.users.dtos.LoginDTO;
 import com.scrimet.polls.users.dtos.UserDTO;
 import com.scrimet.polls.users.infrastructure.models.Users;
@@ -10,7 +11,7 @@ import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -20,8 +21,8 @@ import org.springframework.web.server.ResponseStatusException;
 public class UserService {
 
     private final UserRepository userRepository;
-    private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
-
+    private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
 
     @Transactional(readOnly = true)
     public Users searchUserId(long id){
@@ -30,7 +31,7 @@ public class UserService {
     }
 
     @Transactional
-    public UserDTO createUser(CreateUserDTO createUserDTO){
+    public AuthResponseDTO createUser(CreateUserDTO createUserDTO){
         if(userRepository.findByEmail(createUserDTO.email()).isPresent()){
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Email is already registered");
         }
@@ -40,7 +41,7 @@ public class UserService {
         user.setName(createUserDTO.name());
         user.setPasswordHash(passwordEncoder.encode(createUserDTO.password()));
         try {
-            return new UserDTO(userRepository.saveAndFlush(user));
+            return authenticationResponse(userRepository.saveAndFlush(user));
         } catch (DataIntegrityViolationException exception) {
             if (exception.getMostSpecificCause() instanceof ConstraintViolationException violation
                     && "uk_users_email".equalsIgnoreCase(violation.getConstraintName())) {
@@ -51,12 +52,16 @@ public class UserService {
     }
 
     @Transactional(readOnly = true)
-    public UserDTO login(LoginDTO loginDTO) {
+    public AuthResponseDTO login(LoginDTO loginDTO) {
         Users user = userRepository.findByEmail(loginDTO.email())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password"));
         if (!passwordEncoder.matches(loginDTO.password(), user.getPasswordHash())) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password");
         }
-        return new UserDTO(user);
+        return authenticationResponse(user);
+    }
+
+    private AuthResponseDTO authenticationResponse(Users user) {
+        return new AuthResponseDTO(jwtService.issueToken(user), new UserDTO(user));
     }
 }

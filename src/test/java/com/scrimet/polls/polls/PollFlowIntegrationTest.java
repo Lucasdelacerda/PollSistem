@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -55,8 +56,9 @@ class PollFlowIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.name").value("Voter"))
-                .andExpect(jsonPath("$.email").value(email));
+                .andExpect(jsonPath("$.user.name").value("Voter"))
+                .andExpect(jsonPath("$.user.email").value(email))
+                .andExpect(jsonPath("$.token").isNotEmpty());
 
         mockMvc.perform(post("/users")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -75,10 +77,32 @@ class PollFlowIntegrationTest {
     }
 
     @Test
+    void loginIssuesJwtAndRejectsInvalidCredentials() throws Exception {
+        TestUser user = createUser("login");
+        mockMvc.perform(post("/users/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", user.email(),
+                                "password", "secret123"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.user.id").value(user.id()));
+
+        mockMvc.perform(post("/users/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", user.email(),
+                                "password", "wrong-password"
+                        ))))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void createsListsAndRetrievesPolls() throws Exception {
-        long ownerId = createUser("owner");
+        TestUser owner = createUser("owner");
         String title = "Poll-" + UUID.randomUUID();
-        CreatedPoll poll = createPoll(ownerId, title);
+        CreatedPoll poll = createPoll(owner, title);
 
         MvcResult listResult = mockMvc.perform(get("/polls"))
                 .andExpect(status().isOk())
@@ -102,50 +126,62 @@ class PollFlowIntegrationTest {
 
     @Test
     void rejectsInvalidPollCreationRequests() throws Exception {
-        long ownerId = createUser("creator");
+        TestUser owner = createUser("creator");
         String validFinishDate = LocalDateTime.now().plusDays(1).withNano(0).toString();
 
         mockMvc.perform(post("/poll")
-                        .param("userId", Long.toString(ownerId + 999_999))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(pollRequest("Unknown owner", validFinishDate, List.of("First", "Second"))))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isUnauthorized());
 
         mockMvc.perform(post("/poll")
-                        .param("userId", Long.toString(ownerId))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .param("userId", Long.toString(owner.id() + 999_999))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(pollRequest("Expired", LocalDateTime.now().minusHours(1).toString(),
                                 List.of("First", "Second"))))
                 .andExpect(status().isBadRequest());
 
         mockMvc.perform(post("/poll")
-                        .param("userId", Long.toString(ownerId))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .param("userId", Long.toString(owner.id() + 999_999))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(pollRequest("Too few options", validFinishDate, List.of("Only one"))))
                 .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/poll")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .param("userId", Long.toString(owner.id() + 999_999))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(pollRequest("Authenticated owner", validFinishDate, List.of("First", "Second"))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.userId").value(owner.id()));
     }
 
     @Test
     void votesOnceAndReturnsUpdatedRankedResults() throws Exception {
-        long ownerId = createUser("owner");
-        long firstVoterId = createUser("first-voter");
-        long secondVoterId = createUser("second-voter");
-        CreatedPoll poll = createPoll(ownerId, "Voting-" + UUID.randomUUID());
+        TestUser owner = createUser("owner");
+        TestUser firstVoter = createUser("first-voter");
+        TestUser secondVoter = createUser("second-voter");
+        CreatedPoll poll = createPoll(owner, "Voting-" + UUID.randomUUID());
 
         mockMvc.perform(post("/polls/{pollId}/vote", poll.id())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(firstVoter))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(voteRequest(firstVoterId, poll.firstOptionId())))
+                        .content(voteRequest(poll.firstOptionId())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalVotes").value(1));
 
         mockMvc.perform(post("/polls/{pollId}/vote", poll.id())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(firstVoter))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(voteRequest(firstVoterId, poll.secondOptionId())))
+                        .content(voteRequest(poll.secondOptionId())))
                 .andExpect(status().isConflict());
 
         mockMvc.perform(post("/polls/{pollId}/vote", poll.id())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(secondVoter))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(voteRequest(secondVoterId, poll.secondOptionId())))
+                        .content(voteRequest(poll.secondOptionId())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalVotes").value(2));
 
@@ -163,62 +199,72 @@ class PollFlowIntegrationTest {
     }
 
     @Test
-    void rejectsVotesForMissingUsersOptionsOrAnotherPoll() throws Exception {
-        long ownerId = createUser("owner");
-        long voterId = createUser("voter");
-        CreatedPoll poll = createPoll(ownerId, "Vote validation-" + UUID.randomUUID());
-        CreatedPoll otherPoll = createPoll(ownerId, "Other poll-" + UUID.randomUUID());
+    void rejectsUnauthenticatedVotesAndInvalidOptions() throws Exception {
+        TestUser owner = createUser("owner");
+        TestUser voter = createUser("voter");
+        CreatedPoll poll = createPoll(owner, "Vote validation-" + UUID.randomUUID());
+        CreatedPoll otherPoll = createPoll(owner, "Other poll-" + UUID.randomUUID());
 
         mockMvc.perform(post("/polls/{pollId}/vote", poll.id())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(voteRequest(voterId + 999_999, poll.firstOptionId())))
+                        .content(voteRequest(poll.firstOptionId())))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/polls/{pollId}/vote", poll.id())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer invalid-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(voteRequest(poll.firstOptionId())))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/polls/{pollId}/vote", poll.id())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(voter))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(voteRequest(poll.firstOptionId() + 999_999)))
                 .andExpect(status().isNotFound());
 
         mockMvc.perform(post("/polls/{pollId}/vote", poll.id())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(voter))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(voteRequest(voterId, poll.firstOptionId() + 999_999)))
-                .andExpect(status().isNotFound());
-
-        mockMvc.perform(post("/polls/{pollId}/vote", poll.id())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(voteRequest(voterId, otherPoll.firstOptionId())))
+                        .content(voteRequest(otherPoll.firstOptionId())))
                 .andExpect(status().isBadRequest());
     }
 
     @Test
     void finishesCancelsAndDeletesPolls() throws Exception {
-        long ownerId = createUser("owner");
-        long otherUserId = createUser("other-user");
-        CreatedPoll pollToFinish = createPoll(ownerId, "Finish-" + UUID.randomUUID());
+        TestUser owner = createUser("owner");
+        TestUser otherUser = createUser("other-user");
+        CreatedPoll pollToFinish = createPoll(owner, "Finish-" + UUID.randomUUID());
 
         mockMvc.perform(patch("/polls/{pollId}/finish", pollToFinish.id())
-                        .param("userId", Long.toString(ownerId)))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CLOSED"));
 
         mockMvc.perform(patch("/polls/{pollId}/finish", pollToFinish.id())
-                        .param("userId", Long.toString(otherUserId)))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(otherUser)))
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(post("/polls/{pollId}/vote", pollToFinish.id())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(otherUser))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(voteRequest(otherUserId, pollToFinish.firstOptionId())))
+                        .content(voteRequest(pollToFinish.firstOptionId())))
                 .andExpect(status().isConflict());
 
-        CreatedPoll pollToCancel = createPoll(ownerId, "Cancel-" + UUID.randomUUID());
+        CreatedPoll pollToCancel = createPoll(owner, "Cancel-" + UUID.randomUUID());
         mockMvc.perform(patch("/polls/{pollId}/cancel", pollToCancel.id())
-                        .param("userId", Long.toString(ownerId)))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
 
         mockMvc.perform(post("/polls/{pollId}/vote", pollToCancel.id())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(otherUser))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(voteRequest(otherUserId, pollToCancel.firstOptionId())))
+                        .content(voteRequest(pollToCancel.firstOptionId())))
                 .andExpect(status().isConflict());
 
-        CreatedPoll pollToDelete = createPoll(ownerId, "Delete-" + UUID.randomUUID());
+        CreatedPoll pollToDelete = createPoll(owner, "Delete-" + UUID.randomUUID());
         mockMvc.perform(delete("/poll/{pollId}", pollToDelete.id())
-                        .param("userId", Long.toString(ownerId)))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
                 .andExpect(status().isNoContent());
 
         mockMvc.perform(get("/poll/{pollId}", pollToDelete.id()))
@@ -227,18 +273,20 @@ class PollFlowIntegrationTest {
                 .andExpect(status().isNotFound());
     }
 
-    private long createUser(String name) throws Exception {
+    private TestUser createUser(String name) throws Exception {
+        String email = uniqueEmail();
         MvcResult result = mockMvc.perform(post("/users")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("name", name, "email", uniqueEmail(), "password", "secret123"))))
+                        .content(objectMapper.writeValueAsString(Map.of("name", name, "email", email, "password", "secret123"))))
                 .andExpect(status().isCreated())
                 .andReturn();
-        return objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asLong();
+        JsonNode response = objectMapper.readTree(result.getResponse().getContentAsString());
+        return new TestUser(response.get("user").get("id").asLong(), email, response.get("token").asText());
     }
 
-    private CreatedPoll createPoll(long ownerId, String title) throws Exception {
+    private CreatedPoll createPoll(TestUser owner, String title) throws Exception {
         MvcResult result = mockMvc.perform(post("/poll")
-                        .param("userId", Long.toString(ownerId))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(pollRequest(
                                 title,
@@ -265,8 +313,12 @@ class PollFlowIntegrationTest {
         ));
     }
 
-    private String voteRequest(long userId, long optionId) throws Exception {
-        return objectMapper.writeValueAsString(Map.of("userId", userId, "optionId", optionId));
+    private String voteRequest(long optionId) throws Exception {
+        return objectMapper.writeValueAsString(Map.of("optionId", optionId));
+    }
+
+    private String bearer(TestUser user) {
+        return "Bearer " + user.token();
     }
 
     private String uniqueEmail() {
@@ -276,6 +328,8 @@ class PollFlowIntegrationTest {
     private record CreatedPoll(long id, long firstOptionId, long secondOptionId) {
     }
 
+    private record TestUser(long id, String email, String token) {
+    }
     @Test
     void mapsTheServerSentEventsEndpoint() throws Exception {
         PollsService pollsService = mock(PollsService.class);

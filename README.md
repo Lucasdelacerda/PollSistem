@@ -5,7 +5,7 @@ A Spring Boot REST API for creating polls, collecting votes, and tracking result
 ## ✨ Features
 
 - Create users and polls with multiple options.
-- Register users with BCrypt-hashed passwords and check credentials through a login endpoint (demonstration only; no authenticated session or token is issued).
+- Register and authenticate users with BCrypt-hashed passwords and signed JWT access tokens.
 - Use the React frontend for login, registration, profiles, poll creation, voting, and results.
 - Start every new poll in the `OPEN` state.
 - Finish polls manually or automatically when `finishDate` is reached.
@@ -45,6 +45,8 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 docker compose up --build -d
 ```
 
+Before starting, set `JWT_SECRET` in `.env` to a random value of at least 32 bytes. Generate one with `openssl rand -hex 32`; the Compose configuration refuses to start the API when this variable is missing.
+
 On macOS or Linux:
 
 ```bash
@@ -52,9 +54,11 @@ test -f .env || cp .env.example .env
 docker compose up --build -d
 ```
 
+Set `JWT_SECRET` in `.env` to a random value of at least 32 bytes before starting (you can generate one with `openssl rand -hex 32`).
+
 The API is available at `http://localhost:8080`. MySQL is exposed on host port `3308` by default (change `MYSQL_PORT` in `.env` if needed), and its data is persisted in the `mysql-data` Docker volume. The credentials in `.env.example` are for local development only; change them before exposing the services to other users or networks.
 
-To run the application directly with Maven instead, start MySQL with `docker compose up -d mysql`, then run `.\mvnw.cmd spring-boot:run` on Windows or `./mvnw spring-boot:run` on macOS/Linux.
+To run the application directly with Maven instead, start MySQL with `docker compose up -d mysql`, set `JWT_SECRET` in the terminal, then run `.\mvnw.cmd spring-boot:run` on Windows or `./mvnw spring-boot:run` on macOS/Linux. PowerShell example: `$env:JWT_SECRET = "<random value from openssl rand -hex 32>"`.
 
 Stop the application and database with `docker compose down`.
 
@@ -115,6 +119,16 @@ Use `docker compose logs -f app` to follow the API logs, `docker compose ps` to 
 
 The examples below use `http://localhost:8080` as the base URL. Dates use ISO local date-time format (`yyyy-MM-dd'T'HH:mm:ss`) and do not include a timezone.
 
+### Authentication
+
+Registration and login return a user profile and a signed JWT. The token is valid for one hour. Send it as a Bearer token when creating polls, voting, finishing/cancelling polls, or deleting a poll. Poll lists, details, results, and SSE streams remain public.
+
+```http
+Authorization: Bearer <token>
+```
+
+The JWT signing key is supplied through `JWT_SECRET` and must contain at least 32 bytes. For Docker Compose, add a strong random value to the root `.env` file (generate one with `openssl rand -hex 32`). For a direct Maven run, set the same environment variable in the terminal before starting Spring Boot. Do not use a committed or predictable key in a deployed environment.
+
 ### Users
 
 #### Create a user
@@ -146,14 +160,28 @@ Content-Type: application/json
 }
 ```
 
+Registration and login respond with this shape:
+
+```json
+{
+  "token": "<signed-jwt>",
+  "user": {
+    "id": 1,
+    "name": "Alex Morgan",
+    "email": "alex@example.com"
+  }
+}
+```
+
 ### Polls
 
 #### Create a poll
 
-The creator is supplied as a query parameter. Options are created atomically with the poll.
+The authenticated user becomes the creator. Options are created atomically with the poll.
 
 ```http
-POST /poll?userId=1
+POST /poll
+Authorization: Bearer <token>
 Content-Type: application/json
 ```
 
@@ -192,17 +220,17 @@ The response includes the poll status, creator ID, dates, and options with their
 
 ```http
 POST /polls/{pollId}/vote
+Authorization: Bearer <token>
 Content-Type: application/json
 ```
 
 ```json
 {
-  "userId": 1,
   "optionId": 2
 }
 ```
 
-The response contains the updated poll results. A user may vote only once per poll. The API rejects votes for closed or expired polls and options that do not belong to the requested poll.
+The response contains the updated poll results. The authenticated user may vote only once per poll. The API rejects votes for closed or expired polls and options that do not belong to the requested poll.
 
 #### Get results
 
@@ -270,16 +298,22 @@ Subscribers receive the current results when they connect and an updated `result
 Only the poll creator can finish it.
 
 ```http
-PATCH /polls/{pollId}/finish?userId={userId}
+PATCH /polls/{pollId}/finish
+Authorization: Bearer <token>
 ```
+
+The user ID is taken from the token, not from a query parameter.
 
 #### Cancel a poll
 
 Only the poll creator can cancel an open poll.
 
 ```http
-PATCH /polls/{pollId}/cancel?userId={userId}
+PATCH /polls/{pollId}/cancel
+Authorization: Bearer <token>
 ```
+
+The user ID is taken from the token, not from a query parameter.
 
 Expired polls are closed by a background task within one minute and are also marked closed when accessed. Votes are rejected as soon as the finish time has passed.
 
@@ -288,8 +322,11 @@ Expired polls are closed by a background task within one minute and are also mar
 Only the poll creator can delete it. Its options and votes are removed with it.
 
 ```http
-DELETE /poll/{pollId}?userId={userId}
+DELETE /poll/{pollId}
+Authorization: Bearer <token>
 ```
+
+The user ID is taken from the token, not from a query parameter.
 
 ## 🗃️ Data model
 
@@ -314,13 +351,13 @@ docker compose --profile test up -d --wait mysql-test
 docker compose --profile test stop mysql-test
 ```
 
-On macOS or Linux, replace `.\mvnw.cmd` with `./mvnw`. The suite covers user creation, poll creation/listing/details, voting and duplicate-vote rules, JSON results and ranking, the SSE route, finishing/cancelling polls, and deletion. It also includes focused service tests.
+On macOS or Linux, replace `.\mvnw.cmd` with `./mvnw`. The suite covers registration and login with JWT issuance, unauthorized and invalid-token requests, poll creation/listing/details, voting and duplicate-vote rules, JSON results and ranking, the SSE route, finishing/cancelling polls, and deletion. It also includes focused service tests.
 
-## ⚠️ Identity and security note
+## 🔐 Security
 
-This is a learning project. It includes a registration endpoint that stores BCrypt-hashed passwords and a login endpoint that checks email and password, but login does not create an authenticated server-side session or issue a token. The frontend only keeps the returned user profile in browser storage, which is not proof of identity.
+Spring Security is configured as a stateless API using JWT Bearer authentication. Registration and login are public; poll reads and results are also public. Poll creation, voting, finishing/cancelling, and deletion require a valid token. The API derives the acting user from the token and checks poll ownership for owner-only operations, rather than trusting a client-supplied `userId`.
 
-Poll and vote endpoints still accept `userId` directly in query parameters or request bodies. A client can therefore claim another user's ID, so the current identity checks are not secure authentication or authorization. The next step is to add Spring Security and a proper authentication flow, such as JWT, then obtain the user ID from the authenticated principal instead of trusting client-supplied IDs. Do not use this implementation as-is in production.
+Passwords are hashed with BCrypt. JWTs are signed with the `JWT_SECRET` environment variable and expire after one hour. Use a unique, randomly generated secret outside local development. The browser stores the access token in local storage, so this learning project should not be considered production-ready without a broader deployment and browser-storage security review.
 
 ## 📁 Project structure
 

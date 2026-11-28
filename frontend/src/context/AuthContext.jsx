@@ -1,21 +1,35 @@
 import { createContext, useContext, useMemo, useState } from 'react'
 
 const AuthContext = createContext(null)
-const STORAGE_KEY = 'enquete-user'
+const USER_STORAGE_KEY = 'enquete-user'
+const TOKEN_STORAGE_KEY = 'enquete-token'
+
+function getSavedUser() {
+  if (!localStorage.getItem(TOKEN_STORAGE_KEY)) {
+    localStorage.removeItem(USER_STORAGE_KEY)
+    return null
+  }
+  try {
+    return JSON.parse(localStorage.getItem(USER_STORAGE_KEY))
+  } catch {
+    localStorage.removeItem(USER_STORAGE_KEY)
+    localStorage.removeItem(TOKEN_STORAGE_KEY)
+    return null
+  }
+}
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    return saved ? JSON.parse(saved) : null
-  })
+  const [user, setUser] = useState(getSavedUser)
 
-  const login = (nextUser) => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextUser))
-    setUser(nextUser)
+  const login = (authResponse) => {
+    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(authResponse.user))
+    localStorage.setItem(TOKEN_STORAGE_KEY, authResponse.token)
+    setUser(authResponse.user)
   }
 
   const logout = () => {
-    localStorage.removeItem(STORAGE_KEY)
+    localStorage.removeItem(USER_STORAGE_KEY)
+    localStorage.removeItem(TOKEN_STORAGE_KEY)
     setUser(null)
   }
 
