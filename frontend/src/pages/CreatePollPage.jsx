@@ -30,7 +30,7 @@ export function CreatePollPage() {
       const finishDate = form.finishDate.includes('T')
         ? form.finishDate
         : `${form.finishDate}T23:59:00`
-      await api.createPoll(user.id, {
+      await api.createPoll({
         title: form.title,
         question: form.question,
         finishDate,

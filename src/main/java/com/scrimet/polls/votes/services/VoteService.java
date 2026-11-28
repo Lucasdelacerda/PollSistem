@@ -35,13 +35,13 @@ public class VoteService {
     private final ApplicationEventPublisher eventPublisher;
 
     @Transactional
-    public PollResultsDTO castVote(Long pollId, VoteRequest request) {
+    public PollResultsDTO castVote(Long pollId, Long userId, VoteRequest request) {
         Poll poll = pollsService.searchPollId(pollId);
         if (poll.getStatus() != Status.OPEN || !poll.getFinishDate().isAfter(LocalDateTime.now())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Poll is not open for voting");
         }
 
-        Users user = userRepository.findById(request.userId())
+        Users user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         PollOptions option = pollOptionsRepository.findById(request.optionId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Poll option not found"));

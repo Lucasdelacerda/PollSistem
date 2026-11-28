@@ -28,7 +28,7 @@ export function PollDetailPage() {
     if (!user) return
     setError('')
     try {
-      const updated = await api.vote(pollId, user.id, selected)
+      const updated = await api.vote(pollId, selected)
       setResults(updated)
     } catch (exception) {
       setError(exception.message)

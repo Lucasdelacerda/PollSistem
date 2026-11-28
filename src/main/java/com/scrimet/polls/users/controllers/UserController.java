@@ -1,8 +1,8 @@
 package com.scrimet.polls.users.controllers;
 
 import com.scrimet.polls.users.dtos.CreateUserDTO;
+import com.scrimet.polls.users.dtos.AuthResponseDTO;
 import com.scrimet.polls.users.dtos.LoginDTO;
-import com.scrimet.polls.users.dtos.UserDTO;
 import com.scrimet.polls.users.services.UserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -21,12 +21,12 @@ public class UserController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public UserDTO createUser(@Valid @RequestBody CreateUserDTO dto) {
+    public AuthResponseDTO createUser(@Valid @RequestBody CreateUserDTO dto) {
         return userService.createUser(dto);
     }
 
     @PostMapping("/login")
-    public UserDTO login(@Valid @RequestBody LoginDTO dto) {
+    public AuthResponseDTO login(@Valid @RequestBody LoginDTO dto) {
         return userService.login(dto);
     }
 }

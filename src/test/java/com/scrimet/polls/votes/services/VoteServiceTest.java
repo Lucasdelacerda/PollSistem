@@ -67,7 +67,7 @@ class VoteServiceTest {
         when(pollResultsService.getResults(poll.getId()))
                 .thenReturn(new PollResultsDTO(poll.getId(), "Title", Status.OPEN, 1, java.util.List.of(), java.util.List.of()));
 
-        voteService.castVote(poll.getId(), new VoteRequest(user.getId(), option.getId()));
+        voteService.castVote(poll.getId(), user.getId(), new VoteRequest(option.getId()));
 
         verify(voteRepository).saveAndFlush(any());
         verify(pollOptionsRepository).incrementPollQuantity(option.getId());
@@ -87,7 +87,7 @@ class VoteServiceTest {
         when(voteRepository.existsByPoll_IdAndUser_Id(poll.getId(), user.getId())).thenReturn(true);
 
         assertThrows(ResponseStatusException.class,
-                () -> voteService.castVote(poll.getId(), new VoteRequest(user.getId(), option.getId())));
+                () -> voteService.castVote(poll.getId(), user.getId(), new VoteRequest(option.getId())));
 
         verify(voteRepository, never()).saveAndFlush(any());
         verify(pollOptionsRepository, never()).incrementPollQuantity(option.getId());

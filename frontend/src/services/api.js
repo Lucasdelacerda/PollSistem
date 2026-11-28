@@ -1,12 +1,15 @@
 const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8080'
+const TOKEN_STORAGE_KEY = 'enquete-token'
 
 async function request(path, options = {}) {
+  const token = localStorage.getItem(TOKEN_STORAGE_KEY)
   const response = await fetch(`${API_URL}${path}`, {
+    ...options,
     headers: {
       'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...options.headers,
     },
-    ...options,
   })
 
   if (!response.ok) {
@@ -22,13 +25,13 @@ export const api = {
   getPolls: () => request('/polls'),
   getPoll: (id) => request(`/poll/${id}`),
   getResults: (id) => request(`/polls/${id}/results`),
-  createPoll: (userId, data) => request(`/poll?userId=${userId}`, {
+  createPoll: (data) => request('/poll', {
     method: 'POST',
     body: JSON.stringify(data),
   }),
-  vote: (pollId, userId, optionId) => request(`/polls/${pollId}/vote`, {
+  vote: (pollId, optionId) => request(`/polls/${pollId}/vote`, {
     method: 'POST',
-    body: JSON.stringify({ userId, optionId }),
+    body: JSON.stringify({ optionId }),
   }),
   register: (data) => request('/users', {
     method: 'POST',
