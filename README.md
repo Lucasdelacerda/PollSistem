@@ -2,7 +2,19 @@
 
 A Spring Boot REST API for creating polls, collecting votes, and tracking results in real time.
 
-## ✨ Features
+## Table of contents
+
+- [Features](#features)
+- [Technology](#technology)
+- [Getting started](#getting-started)
+- [API](#api)
+- [Data model](#data-model)
+- [Tests](#tests)
+- [Security](#security)
+- [Project structure](#project-structure)
+- [License and author](#license-and-author)
+
+## Features
 
 - Create users and polls with multiple options.
 - Register and authenticate users with BCrypt-hashed passwords and signed JWT access tokens.
@@ -16,7 +28,7 @@ A Spring Boot REST API for creating polls, collecting votes, and tracking result
 - Return a descending ranking, percentages, total votes, and all tied winners.
 - Stream result updates to connected clients with Server-Sent Events (SSE).
 
-## 🧰 Technology
+## Technology
 
 - Java 25
 - Spring Boot 4.2.0-M2
@@ -28,7 +40,9 @@ A Spring Boot REST API for creating polls, collecting votes, and tracking result
 - Tailwind CSS 4
 - Vite
 
-## 🚀 Getting started
+> **Pre-release framework:** this project uses Spring Boot `4.2.0-M2`, a milestone release. APIs and dependencies may change until a stable release is adopted.
+
+## Getting started
 
 ### Requirements
 
@@ -37,88 +51,94 @@ A Spring Boot REST API for creating polls, collecting votes, and tracking result
 - Docker Desktop with Docker Compose
 - No separate Maven installation is needed; use the included wrapper.
 
-### Run the application with Docker
+### 1. Configure the environment
 
-Copy the example environment file, then build and start the API and MySQL:
+Copy the example environment file:
 
-```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-docker compose up --build -d
+| Windows (PowerShell) | macOS/Linux |
+|---|---|
+| `Copy-Item .env.example .env` | `cp .env.example .env` |
+
+Set `JWT_SECRET` in `.env` to a random value of at least 32 bytes:
+
+```text
+JWT_SECRET=<random value>
 ```
 
-Before starting, set `JWT_SECRET` in `.env` to a random value of at least 32 bytes. Generate one with `openssl rand -hex 32`; the Compose configuration refuses to start the API when this variable is missing.
+Generate a value with `openssl rand -hex 32`. Docker Compose refuses to start the API when `JWT_SECRET` is missing. The other values in `.env.example` are for local development only.
 
-On macOS or Linux:
+### 2. Start the backend and database
+
+From the repository root:
 
 ```bash
-test -f .env || cp .env.example .env
 docker compose up --build -d
 ```
 
-Set `JWT_SECRET` in `.env` to a random value of at least 32 bytes before starting (you can generate one with `openssl rand -hex 32`).
+The API is available at `http://localhost:8080`. MySQL uses host port `3308` by default; change `MYSQL_PORT` in `.env` if needed. Docker persists MySQL data in the `mysql-data` volume.
 
-The API is available at `http://localhost:8080`. MySQL is exposed on host port `3308` by default (change `MYSQL_PORT` in `.env` if needed), and its data is persisted in the `mysql-data` Docker volume. The credentials in `.env.example` are for local development only; change them before exposing the services to other users or networks.
+### 3. Start the React frontend
 
-To run the application directly with Maven instead, start MySQL with `docker compose up -d mysql`, set `JWT_SECRET` in the terminal, then run `.\mvnw.cmd spring-boot:run` on Windows or `./mvnw spring-boot:run` on macOS/Linux. PowerShell example: `$env:JWT_SECRET = "<random value from openssl rand -hex 32>"`.
+Open a second terminal from the repository root:
 
-Stop the application and database with `docker compose down`.
-
-### Run the React frontend
-
-In a second terminal, install the frontend dependencies and start Vite:
-
-```powershell
+```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-The frontend is available at `http://localhost:5173`. It expects the API at `http://localhost:8080` by default.
+Open `http://localhost:5173`. The frontend uses `http://localhost:8080` by default. To change the API address, copy `frontend/.env.example` to `frontend/.env` and set `VITE_API_URL`.
 
-To use a different API address, copy the example environment file before starting Vite:
+### Useful Docker commands
 
-```powershell
-cd frontend
-Copy-Item .env.example .env
+```bash
+docker compose logs -f app  # Follow API logs
+docker compose ps           # Check service status
+docker compose down         # Stop the API and MySQL
 ```
 
-Then set `VITE_API_URL` in `frontend/.env` if necessary.
+### Optional: run without Docker
 
-### Run everything locally
+Start only MySQL:
 
-Open two terminals in the repository root.
-
-#### Terminal 1 — start the API and MySQL
-
-```powershell
-docker compose up --build -d
+```bash
+docker compose up -d mysql
 ```
 
-Wait until MySQL and the API are running. The API will be available at `http://localhost:8080`.
+Set `JWT_SECRET` in the same terminal that will start Spring Boot:
 
-#### Terminal 2 — start the React frontend
+| Windows (PowerShell) | macOS/Linux |
+|---|---|
+| `$env:JWT_SECRET = "<random value>"` | `export JWT_SECRET="<random value>"` |
 
-```powershell
-cd frontend
-npm install
-npm run dev
-```
+Then run the API:
 
-Open `http://localhost:5173` in the browser.
+| Windows (PowerShell) | macOS/Linux |
+|---|---|
+| `.\mvnw.cmd spring-boot:run` | `./mvnw spring-boot:run` |
 
-Useful commands:
+Use a second terminal to run the frontend with `cd frontend && npm install && npm run dev`.
 
-```powershell
-docker compose logs -f app
-docker compose ps
-docker compose down
-```
-
-Use `docker compose logs -f app` to follow the API logs, `docker compose ps` to check the services, and `docker compose down` to stop MySQL and the API.
-
-## 🗺️ API
+## API
 
 The examples below use `http://localhost:8080` as the base URL. Dates use ISO local date-time format (`yyyy-MM-dd'T'HH:mm:ss`) and do not include a timezone.
+
+### Endpoint summary
+
+| Method | Route | Authentication | Purpose |
+|---|---|---|---|
+| `POST` | `/users` | Public | Create an account |
+| `POST` | `/users/login` | Public | Login and receive a JWT |
+| `GET` | `/polls` | Public | List polls |
+| `GET` | `/poll/{pollId}` | Public | Get poll details |
+| `POST` | `/poll` | Bearer token | Create a poll |
+| `PUT` | `/poll/{pollId}` | Bearer token, creator | Edit a poll |
+| `DELETE` | `/poll/{pollId}` | Bearer token, creator | Delete a poll |
+| `POST` | `/polls/{pollId}/vote` | Bearer token | Cast one vote |
+| `GET` | `/polls/{pollId}/results` | Public | Get JSON results |
+| `GET` | `/polls/{pollId}/results` with SSE | Public | Subscribe to live results |
+| `PATCH` | `/polls/{pollId}/finish` | Bearer token, creator | Finish a poll |
+| `PATCH` | `/polls/{pollId}/cancel` | Bearer token, creator | Cancel a poll |
 
 ### Authentication
 
@@ -128,7 +148,7 @@ Registration and login return a user profile and a signed JWT. The token is vali
 Authorization: Bearer <token>
 ```
 
-The JWT signing key is supplied through `JWT_SECRET` and must contain at least 32 bytes. For Docker Compose, add a strong random value to the root `.env` file (generate one with `openssl rand -hex 32`). For a direct Maven run, set the same environment variable in the terminal before starting Spring Boot. Do not use a committed or predictable key in a deployed environment.
+The JWT signing key is supplied through `JWT_SECRET` and must contain at least 32 bytes. Configure it once as described in [Getting started](#getting-started). Do not use a committed or predictable key in a deployed environment.
 
 ### Users
 
@@ -353,7 +373,7 @@ Authorization: Bearer <token>
 
 The user ID is taken from the token, not from a query parameter.
 
-## 🗃️ Data model
+## Data model
 
 ```mermaid
 erDiagram
@@ -366,30 +386,46 @@ erDiagram
 
 The database enforces a unique `(poll_id, user_id)` pair in `votes`, preventing a user from voting twice in the same poll, including concurrent requests.
 
-## 🧪 Tests
+## Tests
 
 The integration tests exercise the HTTP endpoints against a disposable MySQL test service. Start it, run the full JUnit suite, and stop the test service:
 
-```powershell
-docker compose --profile test up -d --wait mysql-test
-.\mvnw.cmd test
-docker compose --profile test stop mysql-test
-```
+| Windows (PowerShell) | macOS/Linux |
+|---|---|
+| `docker compose --profile test up -d --wait mysql-test` | `docker compose --profile test up -d --wait mysql-test` |
+| `.\mvnw.cmd test` | `./mvnw test` |
+| `docker compose --profile test stop mysql-test` | `docker compose --profile test stop mysql-test` |
 
-On macOS or Linux, replace `.\mvnw.cmd` with `./mvnw`. The suite covers registration and login with JWT issuance, unauthorized and invalid-token requests, poll creation/listing/details, creator-only editing and deletion, vote resets for changed options, voting and duplicate-vote rules, JSON results and ranking, the SSE route, and finishing/cancelling polls. It also includes focused service tests.
+The suite covers registration and login with JWT issuance, unauthorized and invalid-token requests, poll creation/listing/details, creator-only editing and deletion, vote resets for changed options, voting and duplicate-vote rules, JSON results and ranking, the SSE route, and finishing/cancelling polls. It also includes focused service tests.
 
-## 🔐 Security
+## Security
 
 Spring Security is configured as a stateless API using JWT Bearer authentication. Registration and login are public; poll reads and results are also public. Poll creation and voting require a valid token. Only the creator can edit, finish/cancel, or delete a poll. The API derives the acting user from the token and checks poll ownership for owner-only operations, rather than trusting a client-supplied `userId`.
 
 Passwords are hashed with BCrypt. JWTs are signed with the `JWT_SECRET` environment variable and expire after one hour. Use a unique, randomly generated secret outside local development. The browser stores the access token in local storage, so this learning project should not be considered production-ready without a broader deployment and browser-storage security review.
 
-## 📁 Project structure
+## Project structure
 
 ```text
-src/main/java/com/scrimet/polls/
-├── polls/       # Poll endpoints, lifecycle, and result calculations
-├── polloptions/ # Poll option entity, repository, and service
-├── users/       # User registration and persistence
-└── votes/       # Vote entity, validation, and vote persistence
+PollSistem/
+├── src/main/java/com/scrimet/polls/
+│   ├── polls/       # Poll endpoints, lifecycle, and result calculations
+│   ├── polloptions/ # Poll option entity, repository, and service
+│   ├── users/       # User registration and persistence
+│   └── votes/       # Vote entity, validation, and vote persistence
+├── src/test/java/com/scrimet/polls/
+│   └── ...          # JUnit and integration tests
+├── frontend/
+│   ├── src/
+│   │   ├── components/ # Reusable React components
+│   │   ├── context/    # Authentication context
+│   │   └── pages/      # Login, registration, poll, and profile pages
+│   └── public/         # Static frontend assets
+├── compose.yaml
+├── Dockerfile
+└── pom.xml
 ```
+
+## License and author
+
+Licensed under the [MIT License](./LICENSE). The project repository is maintained by [Lucas de Lacerda](https://github.com/Lucasdelacerda).
